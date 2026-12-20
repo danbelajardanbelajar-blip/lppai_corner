@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - LPPAI Corner</title>
+    <link rel="stylesheet" href="https://lppai.quizb.my.id/assets/css/style.css">
+</head>
+<body>
+<div class="login-wrapper">
+    <div class="login-card">
+        <div class="logo">
+            <img src="https://lppai.quizb.my.id/assets/logo.svg" alt="LPPAI Corner logo">
+        </div>
+        <h1>LPPAI Corner</h1>
+        <p class="subtitle">Lembaga Pengembangan Pendidikan Agama Islam</p>
+
+        
+        <form method="POST" action="">
+            <input type="hidden" name="csrf_token" value="8a9d3ec2a40142144a72d5d112ddf230ac41f5007936e2932fcc9a4eef335302">
+            
+            <div class="form-group">
+                <label for="username">Username</label>
+                <input type="text" id="username" name="username" placeholder="Masukkan username"
+                       value="" required autocomplete="username">
+            </div>
+
+            <div class="form-group">
+                <label for="password">Password</label>
+                <input type="password" id="password" name="password" placeholder="Masukkan password"
+                       required autocomplete="current-password">
+            </div>
+
+            <button type="submit" class="btn btn-primary">Masuk</button>
+        </form>
+
+        <div style="margin-top: 24px; font-size: 13px; text-align: center;">
+            <a href="https://lppai.quizb.my.id/about.php" style="color: #666; text-decoration: none;">Tentang Kami</a> |
+            <a href="https://lppai.quizb.my.id/privacy-policy.php" style="color: #666; text-decoration: none;">Kebijakan Privasi</a> |
+            <a href="https://lppai.quizb.my.id/hapus-akun.php" style="color: #666; text-decoration: none;">Hapus Akun</a>
+        </div>
+        <p style="margin-top: 10px; font-size: 12px; color: #999; text-align: center;">
+            &copy; 2026 LPPAI Corner        </p>
+    </div>
+</div>
+</body>
+</html>

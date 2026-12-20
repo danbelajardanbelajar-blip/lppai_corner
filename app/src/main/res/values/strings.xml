@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">LPPAI Corner</string>
+    <string name="notification_channel_name">Pengumuman &amp; Informasi LPPAI</string>
+    <string name="notification_channel_description">Notifikasi pengumuman, jadwal, dan informasi akademik LPPAI Corner</string>
+</resources>
