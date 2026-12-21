@@ -22,8 +22,13 @@ object NotificationHelper {
     const val EXTRA_OPEN_SCREEN = "open_screen"
     const val SCREEN_TANYA_USTADZ = "tanya_ustadz"
 
+    const val EXTRA_THREAD_ID = "thread_id"
+
     /** Satu notifikasi untuk percakapan Tanya Ustadz: balasan baru menggantikan yang lama. */
     const val MESSAGE_NOTIFICATION_ID = 7001
+
+    /** Ustadz/admin: satu notifikasi per penanya, pesan baru dari penanya yang sama menggantikan yang lama. */
+    fun adminThreadNotificationId(threadId: Long): Int = 100_000 + (threadId % 1_000_000).toInt()
     private const val PREFS_NAME = "lppai_fcm_prefs"
     private const val KEY_FCM_TOKEN = "fcm_token"
 
@@ -83,6 +88,7 @@ object NotificationHelper {
         targetUrl: String? = null,
         openScreen: String? = null,
         notificationId: Int? = null,
+        threadId: Long = 0,
     ) {
         createNotificationChannel(context)
 
@@ -99,6 +105,9 @@ object NotificationHelper {
             }
             if (!openScreen.isNullOrBlank()) {
                 putExtra(EXTRA_OPEN_SCREEN, openScreen)
+            }
+            if (threadId > 0) {
+                putExtra(EXTRA_THREAD_ID, threadId)
             }
         }
 

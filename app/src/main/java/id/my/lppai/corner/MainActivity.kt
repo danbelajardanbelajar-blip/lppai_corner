@@ -97,6 +97,8 @@ class MainActivity : ComponentActivity() {
     private var quranFullscreen by mutableStateOf(false)
     /** Bertambah setiap notifikasi balasan diketuk: membuka tab Pertanyaan Saya di Tanya Ustadz. */
     private var ustadzChatRequest by mutableStateOf(0)
+    /** Ustadz/admin: percakapan penanya yang dibuka dari notifikasi. */
+    private var ustadzThreadRequest by mutableStateOf(0L)
     private var isLocating by mutableStateOf(false)
 
     private val fileChooserLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -258,7 +260,12 @@ class MainActivity : ComponentActivity() {
                             )
                             AppTab.USTADZ -> TanyaUstadzScreen(
                                 onOpenPortal = { activeTab = AppTab.PORTAL },
-                                openChatRequest = ustadzChatRequest
+                                openChatRequest = ustadzChatRequest,
+                                openThreadId = ustadzThreadRequest,
+                                onOpenRequestHandled = {
+                                    ustadzChatRequest = 0
+                                    ustadzThreadRequest = 0L
+                                }
                             )
                             AppTab.TAKMIR -> KetakmiranScreen(
                                 onOpenPortal = { activeTab = AppTab.PORTAL }
@@ -324,6 +331,7 @@ class MainActivity : ComponentActivity() {
     private fun openFromIntent(intent: Intent?) {
         if (intent?.getStringExtra(NotificationHelper.EXTRA_OPEN_SCREEN) == NotificationHelper.SCREEN_TANYA_USTADZ) {
             activeTab = AppTab.USTADZ
+            ustadzThreadRequest = intent.getLongExtra(NotificationHelper.EXTRA_THREAD_ID, 0L)
             ustadzChatRequest++
             return
         }

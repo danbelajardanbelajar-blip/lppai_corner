@@ -12,78 +12,53 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import id.my.lppai.corner.NotificationHelper
-import id.my.lppai.corner.PortalMessageEvents
-import id.my.lppai.corner.PortalAdminAccountException
-import id.my.lppai.corner.PortalMessage
 import id.my.lppai.corner.PortalMessageClient
-import id.my.lppai.corner.PortalMessageException
 import id.my.lppai.corner.PortalNotLoggedInException
 import id.my.lppai.corner.theme.EmeraldDark
 import id.my.lppai.corner.theme.EmeraldPrimary
 import id.my.lppai.corner.theme.EmeraldSoft
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.UUID
 
 private data class UstadzQaItem(
     val id: Int,
@@ -124,23 +99,58 @@ private val SAMPLE_QA_LIST = listOf(
     ),
 )
 
+/** Peran akun portal yang login; menentukan isi tab kedua. */
+private enum class UstadzRole { CHECKING, USER, ADMIN, OFFLINE }
+
 @Composable
 fun TanyaUstadzScreen(
     onOpenPortal: () -> Unit,
     modifier: Modifier = Modifier,
     openChatRequest: Int = 0,
+    openThreadId: Long = 0,
+    onOpenRequestHandled: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    // Notifikasi balasan diketuk → langsung ke percakapan
-    LaunchedEffect(openChatRequest) {
-        if (openChatRequest > 0) selectedTab = 1
+    var sessionKey by remember { mutableIntStateOf(0) }
+    // Klien baru tiap sesi dicek ulang (mis. setelah login/ganti akun di tab Portal)
+    val client = remember(sessionKey) { PortalMessageClient() }
+    var role by remember { mutableStateOf(UstadzRole.CHECKING) }
+    var adminUnread by remember { mutableIntStateOf(0) }
+
+    // Kenali peran akun (mahasiswa/dosen atau ustadz/admin) dan daftarkan HP ini untuk notifikasi
+    LaunchedEffect(sessionKey) {
+        role = UstadzRole.CHECKING
+        role = try {
+            if (client.connect()) UstadzRole.ADMIN else UstadzRole.USER
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            // Belum login → tab kedua menampilkan ajakan login. Gangguan jaringan → jangan menebak peran.
+            if (e is PortalNotLoggedInException) UstadzRole.USER else UstadzRole.OFFLINE
+        }
+        NotificationHelper.getSavedToken(context)?.let { token ->
+            try {
+                client.registerDevice(token)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e // gagal daftar tidak mengganggu menu
+            }
+        }
     }
 
+    // Notifikasi diketuk → langsung ke percakapan. Permintaan dianggap selesai setelah dijalankan agar
+    // tidak terbuka lagi saat menu ini dibuka kembali. Ustadz: diselesaikan kotak masuk setelah membuka percakapan.
+    LaunchedEffect(openChatRequest, role) {
+        if (openChatRequest <= 0 || role == UstadzRole.CHECKING) return@LaunchedEffect
+        selectedTab = 1
+        if (role != UstadzRole.ADMIN || openThreadId <= 0) onOpenRequestHandled()
+    }
+
+    val isAdmin = role == UstadzRole.ADMIN
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            if (selectedTab == 0) {
+            if (selectedTab == 0 && !isAdmin) {
                 ExtendedFloatingActionButton(
                     onClick = { selectedTab = 1 },
                     containerColor = EmeraldPrimary,
@@ -164,7 +174,8 @@ fun TanyaUstadzScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Konsultasi keagamaan & arsip tanya jawab LPPAI UNISDA",
+                    text = if (isAdmin) "Masuk sebagai ustadz/admin: baca dan jawab pertanyaan jamaah"
+                    else "Konsultasi keagamaan & arsip tanya jawab LPPAI UNISDA",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -176,12 +187,58 @@ fun TanyaUstadzScreen(
                 contentColor = EmeraldPrimary
             ) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Tanya Jawab") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Pertanyaan Saya") })
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = {
+                        if (isAdmin && adminUnread > 0) {
+                            BadgedBox(badge = { Badge { Text(if (adminUnread > 99) "99+" else adminUnread.toString()) } }) {
+                                Text("Kotak Masuk")
+                            }
+                        } else {
+                            Text(if (isAdmin) "Kotak Masuk" else "Pertanyaan Saya")
+                        }
+                    }
+                )
             }
             if (selectedTab == 0) {
                 QaArchive(modifier = Modifier.weight(1f))
-            } else {
-                MyQuestions(onOpenPortal = onOpenPortal, modifier = Modifier.weight(1f))
+            } else key(sessionKey) {
+                val retry: () -> Unit = { sessionKey++ }
+                when (role) {
+                    UstadzRole.CHECKING -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = EmeraldPrimary)
+                    }
+                    UstadzRole.OFFLINE -> InfoPane(
+                        modifier = Modifier.weight(1f),
+                        message = "Tidak dapat terhubung ke Portal LPPAI. Periksa koneksi internet Anda.",
+                        primaryLabel = "Coba Lagi",
+                        onPrimary = retry
+                    )
+                    UstadzRole.ADMIN -> UstadzInbox(
+                        client = client,
+                        onOpenPortal = onOpenPortal,
+                        onRetryLogin = retry,
+                        onUnreadChange = { adminUnread = it },
+                        openThreadRequest = openChatRequest,
+                        openThreadId = openThreadId,
+                        onOpenRequestHandled = onOpenRequestHandled,
+                        modifier = Modifier.weight(1f)
+                    )
+                    UstadzRole.USER -> PortalChatPane(
+                        client = client,
+                        threadId = 0,
+                        adminView = false,
+                        onOpenPortal = onOpenPortal,
+                        onRetryLogin = retry,
+                        emptyText = "Tulis pertanyaan seputar ibadah, Al-Qur'an, akademik, atau muamalah. " +
+                            "Ustadz/Admin LPPAI akan menjawab di sini. Percakapan ini sama dengan menu Pesan di Portal.",
+                        placeholder = "Tulis pertanyaan…",
+                        sendPrefix = QUESTION_PREFIX,
+                        maxLength = PortalMessageClient.MAX_LENGTH - QUESTION_PREFIX.length,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -303,282 +360,3 @@ private fun QaArchive(modifier: Modifier = Modifier) {
         }
     }
 }
-
-private enum class ChatState { LOADING, READY, NEED_LOGIN, ADMIN, ERROR }
-
-/** Percakapan dengan Admin LPPAI, tersambung langsung ke fitur Pesan portal (data yang sama dengan widget Pesan di web). */
-@Composable
-private fun MyQuestions(onOpenPortal: () -> Unit, modifier: Modifier = Modifier) {
-    val client = remember { PortalMessageClient() }
-    val scope = rememberCoroutineScope()
-    val messages = remember { mutableStateListOf<PortalMessage>() }
-    var state by remember { mutableStateOf(ChatState.LOADING) }
-    var errorText by remember { mutableStateOf("") }
-    var reloadKey by remember { mutableIntStateOf(0) }
-    var draft by rememberSaveable { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var sendError by remember { mutableStateOf<String?>(null) }
-    val listState = rememberLazyListState()
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-
-    fun merge(incoming: List<PortalMessage>) {
-        val known = messages.mapTo(HashSet()) { it.id }
-        incoming.filter { it.id !in known }.let { if (it.isNotEmpty()) messages.addAll(it) }
-        messages.sortBy { it.id }
-    }
-
-    LaunchedEffect(reloadKey) {
-        state = ChatState.LOADING
-        messages.clear()
-        state = try {
-            merge(client.fetch())
-            ChatState.READY
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            errorText = chatErrorText(e)
-            chatStateFor(e)
-        }
-        if (state != ChatState.READY) return@LaunchedEffect
-
-        // Daftarkan HP ini agar balasan muncul sebagai notifikasi saat aplikasi ditutup
-        NotificationHelper.getSavedToken(context)?.let { token ->
-            try {
-                client.registerDevice(token)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e // gagal daftar tidak mengganggu chat
-            }
-        }
-
-        // Ambil pesan baru hanya selama layar ini terlihat: tiap 4 detik (sama dengan widget Pesan web),
-        // langsung saat notifikasi masuk, dan diperlambat bertahap bila koneksi gagal.
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (state != ChatState.READY) return@repeatOnLifecycle
-            PortalMessageEvents.chatVisible = true
-            NotificationManagerCompat.from(context).cancel(NotificationHelper.MESSAGE_NOTIFICATION_ID)
-            val wakeUp = Channel<Unit>(Channel.CONFLATED)
-            val listener = launch { PortalMessageEvents.incoming.collect { wakeUp.trySend(Unit) } }
-            try {
-                var failures = 0
-                while (state == ChatState.READY) {
-                    try {
-                        merge(client.fetch(afterId = messages.lastOrNull()?.id ?: 0))
-                        failures = 0
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        if (e is PortalNotLoggedInException) {
-                            state = ChatState.NEED_LOGIN
-                            break
-                        }
-                        failures++
-                    }
-                    val wait = if (failures == 0) POLL_INTERVAL_MS
-                    else minOf(MAX_BACKOFF_MS, 5_000L shl minOf(failures, 5))
-                    withTimeoutOrNull(wait) { wakeUp.receive() }
-                }
-            } finally {
-                listener.cancel()
-                PortalMessageEvents.chatVisible = false
-            }
-        }
-    }
-
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
-    }
-
-    when (state) {
-        ChatState.LOADING -> Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = EmeraldPrimary)
-        }
-        ChatState.NEED_LOGIN -> InfoPane(
-            modifier = modifier,
-            message = "Untuk bertanya, login dulu di Portal LPPAI. Setelah login, kembali ke menu ini.",
-            primaryLabel = "Login di Portal",
-            onPrimary = onOpenPortal,
-            secondaryLabel = "Sudah login, muat ulang",
-            onSecondary = { reloadKey++ }
-        )
-        ChatState.ADMIN -> InfoPane(
-            modifier = modifier,
-            message = "Anda login sebagai admin. Pertanyaan mahasiswa dijawab dari kotak masuk Pesan di Portal.",
-            primaryLabel = "Buka Portal",
-            onPrimary = onOpenPortal
-        )
-        ChatState.ERROR -> InfoPane(
-            modifier = modifier,
-            message = errorText,
-            primaryLabel = "Coba Lagi",
-            onPrimary = { reloadKey++ }
-        )
-        ChatState.READY -> Column(modifier = modifier.fillMaxWidth()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (messages.isEmpty()) {
-                    item {
-                        Text(
-                            text = "Tulis pertanyaan seputar ibadah, Al-Qur'an, akademik, atau muamalah. " +
-                                "Ustadz/Admin LPPAI akan menjawab di sini. Percakapan ini sama dengan menu Pesan di Portal.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
-                        )
-                    }
-                }
-                items(messages, key = { it.id }) { MessageBubble(it) }
-            }
-            sendError?.let {
-                Text(
-                    text = it,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { if (it.length <= MAX_QUESTION_LENGTH) draft = it; sendError = null },
-                    placeholder = { Text("Tulis pertanyaan...") },
-                    maxLines = 5,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                FilledIconButton(
-                    onClick = {
-                        val text = draft.trim()
-                        if (text.isEmpty() || sending) return@FilledIconButton
-                        sending = true
-                        sendError = null
-                        scope.launch {
-                            try {
-                                merge(listOf(client.send(QUESTION_PREFIX + text, UUID.randomUUID().toString())))
-                                draft = ""
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: PortalNotLoggedInException) {
-                                state = ChatState.NEED_LOGIN
-                            } catch (e: PortalMessageException) {
-                                sendError = e.message
-                            } catch (_: Exception) {
-                                sendError = "Gagal mengirim. Periksa koneksi lalu coba lagi."
-                            } finally {
-                                sending = false
-                            }
-                        }
-                    },
-                    enabled = draft.isNotBlank() && !sending,
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = EmeraldPrimary),
-                    modifier = Modifier.padding(start = 8.dp).size(48.dp)
-                ) {
-                    if (sending) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                    } else {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Kirim pertanyaan", tint = Color.White)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MessageBubble(message: PortalMessage) {
-    val mine = message.mine
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (mine) Alignment.End else Alignment.Start
-    ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 16.dp, topEnd = 16.dp,
-                bottomStart = if (mine) 16.dp else 4.dp,
-                bottomEnd = if (mine) 4.dp else 16.dp
-            ),
-            color = if (mine) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.widthIn(max = 300.dp)
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                if (!mine) {
-                    Text(
-                        text = message.senderName,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = EmeraldPrimary
-                    )
-                }
-                Text(
-                    text = message.body.removePrefix(QUESTION_PREFIX),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (mine) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        Text(
-            text = formatTime(message.createdAt),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-        )
-    }
-}
-
-@Composable
-private fun InfoPane(
-    message: String,
-    primaryLabel: String,
-    onPrimary: () -> Unit,
-    modifier: Modifier = Modifier,
-    secondaryLabel: String? = null,
-    onSecondary: () -> Unit = {},
-) {
-    Column(
-        modifier = modifier.fillMaxWidth().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(onClick = onPrimary, colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)) {
-            Text(primaryLabel)
-        }
-        if (secondaryLabel != null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onSecondary) { Text(secondaryLabel, color = EmeraldPrimary) }
-        }
-    }
-}
-
-private fun chatStateFor(e: Exception): ChatState = when (e) {
-    is PortalNotLoggedInException -> ChatState.NEED_LOGIN
-    is PortalAdminAccountException -> ChatState.ADMIN
-    else -> ChatState.ERROR
-}
-
-private fun chatErrorText(e: Exception): String = when (e) {
-    is PortalMessageException -> e.message.orEmpty()
-    is IOException -> "Tidak dapat terhubung ke Portal LPPAI. Periksa koneksi internet Anda."
-    else -> "Layanan pesan sedang bermasalah. Coba lagi sebentar lagi."
-}
-
-private fun formatTime(epochSeconds: Long): String =
-    if (epochSeconds <= 0) "" else SimpleDateFormat("d MMM, HH:mm", Locale.forLanguageTag("id-ID")).format(Date(epochSeconds * 1000))
-
-/** Penanda di kotak masuk admin bahwa pesan berasal dari menu Tanya Ustadz aplikasi. */
-private const val QUESTION_PREFIX = "[Tanya Ustadz] "
-private const val MAX_QUESTION_LENGTH = PortalMessageClient.MAX_LENGTH - 15 // panjang QUESTION_PREFIX
-private const val POLL_INTERVAL_MS = 4_000L
-private const val MAX_BACKOFF_MS = 120_000L

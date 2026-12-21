@@ -22,16 +22,22 @@ class LppaiFirebaseMessagingService : FirebaseMessagingService() {
             ?: return
         val targetUrl = remoteMessage.data["url"]
 
-        // Balasan admin pada percakapan Tanya Ustadz / Pesan portal
-        if (remoteMessage.data["type"] == "message") {
+        // Pesan portal: "message" = balasan admin untuk pengguna, "admin_message" = pertanyaan/pesan untuk ustadz/admin
+        val type = remoteMessage.data["type"]
+        if (type == "message" || type == "admin_message") {
+            val threadId = remoteMessage.data["thread_id"]?.toLongOrNull() ?: 0
             PortalMessageEvents.notifyIncoming()
-            if (PortalMessageEvents.chatVisible) return // pesan langsung tampil di layar chat
+            // Percakapan itu sedang terbuka di layar: pesan langsung tampil, notifikasi tidak perlu
+            if (threadId > 0 && PortalMessageEvents.visibleThreadId == threadId) return
+            val forAdmin = type == "admin_message"
             NotificationHelper.showNotification(
                 context = applicationContext,
                 title = title,
                 body = body,
                 openScreen = NotificationHelper.SCREEN_TANYA_USTADZ,
-                notificationId = NotificationHelper.MESSAGE_NOTIFICATION_ID
+                notificationId = if (forAdmin && threadId > 0) NotificationHelper.adminThreadNotificationId(threadId)
+                else NotificationHelper.MESSAGE_NOTIFICATION_ID,
+                threadId = if (forAdmin) threadId else 0
             )
             return
         }
