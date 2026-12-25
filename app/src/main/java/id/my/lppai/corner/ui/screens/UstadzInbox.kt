@@ -1,6 +1,14 @@
 package id.my.lppai.corner.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -92,9 +100,24 @@ internal fun UstadzInbox(
         }
     }
 
-    if (selectedId > 0) {
+    AnimatedContent(
+        targetState = selectedId > 0,
+        transitionSpec = {
+            val opening = targetState
+            val enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) {
+                if (opening) it else -it / 3
+            } + fadeIn(tween(200))
+            val exit = slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) {
+                if (opening) -it / 3 else it
+            } + fadeOut(tween(200))
+            enter togetherWith exit
+        },
+        modifier = modifier.fillMaxWidth(),
+        label = "inboxChatTransition"
+    ) { inChat ->
+    if (inChat) {
         BackHandler { selectedId = 0 }
-        Column(modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             ThreadHeader(thread = selected, onBack = { selectedId = 0 })
             HorizontalDivider()
             PortalChatPane(
@@ -119,8 +142,9 @@ internal fun UstadzInbox(
                 selected = thread
                 selectedId = thread.id
             },
-            modifier = modifier
+            modifier = Modifier.fillMaxWidth()
         )
+    }
     }
 }
 
@@ -226,7 +250,7 @@ private fun InboxList(
         )
         when (state) {
             ChatState.LOADING -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = EmeraldPrimary)
+                BouncingDotsLoader(label = "Memuat kotak masuk...")
             }
             ChatState.NEED_LOGIN -> InfoPane(
                 modifier = Modifier.weight(1f),

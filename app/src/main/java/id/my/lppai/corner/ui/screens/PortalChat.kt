@@ -1,6 +1,16 @@
 package id.my.lppai.corner.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,15 +68,21 @@ import id.my.lppai.corner.PortalMessage
 import id.my.lppai.corner.PortalMessageClient
 import id.my.lppai.corner.PortalMessageEvents
 import id.my.lppai.corner.PortalMessageException
+import id.my.lppai.corner.ChatClient
 import id.my.lppai.corner.PortalNotLoggedInException
 import id.my.lppai.corner.PortalThread
 import id.my.lppai.corner.theme.EmeraldDark
 import id.my.lppai.corner.theme.EmeraldPrimary
 import id.my.lppai.corner.theme.EmeraldSoft
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -102,7 +119,7 @@ internal fun chatErrorText(e: Exception): String = when (e) {
  */
 @Composable
 internal fun PortalChatPane(
-    client: PortalMessageClient,
+    client: ChatClient,
     threadId: Long,
     adminView: Boolean,
     onOpenPortal: () -> Unit,
@@ -113,6 +130,11 @@ internal fun PortalChatPane(
     sendPrefix: String = "",
     maxLength: Int = PortalMessageClient.MAX_LENGTH,
     onThreadLoaded: (PortalThread) -> Unit = {},
+    loginMessage: String = "Untuk memakai fitur ini, login dulu di Portal LPPAI. Setelah login, kembali ke menu ini.",
+    loginPrimaryLabel: String = "Login di Portal",
+    loginSecondaryLabel: String? = "Sudah login, muat ulang",
+    onLoginPrimary: () -> Unit = onOpenPortal,
+    header: @Composable () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -125,8 +147,17 @@ internal fun PortalChatPane(
     var errorText by remember { mutableStateOf("") }
     var reloadKey by remember { mutableIntStateOf(0) }
     var draft by rememberSaveable(threadId) { mutableStateOf("") }
+    // Kirim ulang teks yang sama memakai ID yang sama, agar server mengenalinya sebagai pesan yang sama
+    var pendingText by rememberSaveable(threadId) { mutableStateOf("") }
+    var pendingId by rememberSaveable(threadId) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
+    var partnerTyping by remember(threadId) { mutableStateOf(false) }
+    var lastTypingSentMs by remember(threadId) { mutableLongStateOf(0L) }
+    var offlineNotice by remember(threadId) { mutableStateOf<String?>(null) }
+    val snapshotKey = remember(client, adminView, threadId) {
+        chatSnapshotKey(client.accountKey, adminView, threadId)
+    }
     val listState = rememberLazyListState()
 
     fun merge(incoming: List<PortalMessage>) {
@@ -146,18 +177,39 @@ internal fun PortalChatPane(
     }
 
     LaunchedEffect(threadId, reloadKey) {
-        state = ChatState.LOADING
-        messages.clear()
+        val cached = loadChatSnapshot(context, snapshotKey)
+        if (cached.isNotEmpty()) {
+            messages.clear()
+            messages.addAll(cached)
+            state = ChatState.READY
+        } else {
+            state = ChatState.LOADING
+            messages.clear()
+        }
+        offlineNotice = null
         state = try {
             val page = client.fetch(threadId)
-            merge(page.messages)
+            messages.clear()
+            messages.addAll(page.messages)
             hasMore = page.hasMore
+            partnerTyping = page.partnerTyping
             applyThread(page.thread)
+            saveChatSnapshot(context, snapshotKey, messages)
             ChatState.READY
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            errorText = chatErrorText(e)
-            chatStateFor(e)
+            if (e is PortalNotLoggedInException) {
+                clearChatSnapshot(context, snapshotKey)
+                messages.clear()
+                errorText = chatErrorText(e)
+                ChatState.NEED_LOGIN
+            } else if (messages.isNotEmpty()) {
+                offlineNotice = "Offline · menampilkan riwayat tersimpan"
+                ChatState.READY
+            } else {
+                errorText = chatErrorText(e)
+                chatStateFor(e)
+            }
         }
         if (state != ChatState.READY) return@LaunchedEffect
 
@@ -175,9 +227,18 @@ internal fun PortalChatPane(
                     PortalMessageEvents.visibleThreadId = thread?.id ?: threadId
                     NotificationManagerCompat.from(context).cancel(notificationId)
                     try {
-                        val page = client.fetch(threadId, afterId = messages.lastOrNull()?.id ?: 0)
+                        // Baru tersambung lagi: muat ulang utuh, riwayat tersimpan bisa tertinggal jauh
+                        val resync = offlineNotice != null
+                        val page = client.fetch(threadId, afterId = if (resync) 0 else messages.lastOrNull()?.id ?: 0)
+                        if (resync) {
+                            messages.clear()
+                            hasMore = page.hasMore
+                        }
                         merge(page.messages)
+                        partnerTyping = page.partnerTyping
                         applyThread(page.thread)
+                        offlineNotice = null
+                        if (page.messages.isNotEmpty()) saveChatSnapshot(context, snapshotKey, messages)
                         failures = 0
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -187,7 +248,7 @@ internal fun PortalChatPane(
                         }
                         failures++
                     }
-                    withTimeoutOrNull(pollDelay(failures)) { wakeUp.receive() }
+                    withTimeoutOrNull(pollDelay(failures, if (partnerTyping) 2_000L else 2_500L)) { wakeUp.receive() }
                 }
             } finally {
                 listener.cancel()
@@ -196,22 +257,23 @@ internal fun PortalChatPane(
         }
     }
 
-    // Gulir ke pesan terbaru hanya saat pesan baru datang (bukan saat memuat pesan lama)
+    // Gulir ke pesan terbaru / indikator mengetik saat ada pesan baru atau status mengetik aktif
     val lastId = messages.lastOrNull()?.id
-    LaunchedEffect(lastId) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex + if (hasMore) 1 else 0)
+    LaunchedEffect(lastId, partnerTyping, sending) {
+        val total = listState.layoutInfo.totalItemsCount
+        if (total > 0) listState.animateScrollToItem(total - 1)
     }
 
     when (state) {
         ChatState.LOADING -> Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = EmeraldPrimary)
+            BouncingDotsLoader()
         }
         ChatState.NEED_LOGIN -> InfoPane(
             modifier = modifier,
-            message = "Untuk memakai fitur ini, login dulu di Portal LPPAI. Setelah login, kembali ke menu ini.",
-            primaryLabel = "Login di Portal",
-            onPrimary = onOpenPortal,
-            secondaryLabel = "Sudah login, muat ulang",
+            message = loginMessage,
+            primaryLabel = loginPrimaryLabel,
+            onPrimary = onLoginPrimary,
+            secondaryLabel = loginSecondaryLabel,
             onSecondary = onRetryLogin
         )
         ChatState.ERROR -> InfoPane(
@@ -221,6 +283,18 @@ internal fun PortalChatPane(
             onPrimary = { reloadKey++ }
         )
         ChatState.READY -> Column(modifier = modifier.fillMaxWidth()) {
+            header()
+            offlineNotice?.let { notice ->
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
             val readThrough = thread?.userReadThroughId ?: 0
             // Tanda "Dibaca/Terkirim" hanya di balasan admin terakhir (sudut pandang ustadz)
             val lastAdminId = if (adminView) messages.lastOrNull { it.fromAdmin }?.id else null
@@ -270,15 +344,89 @@ internal fun PortalChatPane(
                     if (previous == null || !sameDay(previous.createdAt, message.createdAt)) {
                         DayDivider(message.createdAt)
                     }
-                    MessageBubble(
-                        message = message,
-                        adminView = adminView,
-                        receipt = when {
-                            message.id != lastAdminId -> null
-                            message.id <= readThrough -> "Dibaca"
-                            else -> "Terkirim"
+                    val msgAlpha = remember(message.id) { Animatable(0f) }
+                    val msgOffsetY = remember(message.id) { Animatable(24f) }
+                    val msgOffsetX = remember(message.id) {
+                        val isIncoming = if (adminView) !message.fromAdmin else message.fromAdmin
+                        Animatable(if (isIncoming) -32f else 32f)
+                    }
+                    LaunchedEffect(message.id) {
+                        delay(140)
+                        launch { msgAlpha.animateTo(1f, tween(340)) }
+                        launch { msgOffsetY.animateTo(0f, tween(360, easing = FastOutSlowInEasing)) }
+                        launch { msgOffsetX.animateTo(0f, tween(360, easing = FastOutSlowInEasing)) }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .animateItem()
+                            .graphicsLayer {
+                                alpha = msgAlpha.value
+                                translationX = msgOffsetX.value
+                                translationY = msgOffsetY.value
+                            }
+                    ) {
+                        MessageBubble(
+                            message = message,
+                            adminView = adminView,
+                            receipt = when {
+                                message.id != lastAdminId -> null
+                                message.id <= readThrough -> "Dibaca"
+                                else -> "Terkirim"
+                            }
+                        )
+                    }
+                }
+                if (partnerTyping) {
+                    item(key = "partner_typing") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.Start
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (adminView) "Penanya sedang mengetik" else "Ustadz sedang mengetik",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    BouncingDotsRow(dotSize = 5.dp)
+                                }
+                            }
                         }
-                    )
+                    }
+                }
+                if (sending) {
+                    item(key = "sending_typing") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
+                                color = EmeraldPrimary.copy(alpha = 0.14f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Mengirim",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldPrimary
+                                    )
+                                    BouncingDotsRow(dotSize = 5.dp)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             sendError?.let {
@@ -295,7 +443,19 @@ internal fun PortalChatPane(
             ) {
                 OutlinedTextField(
                     value = draft,
-                    onValueChange = { if (it.length <= maxLength) draft = it; sendError = null },
+                    onValueChange = { next ->
+                        if (next.length <= maxLength) {
+                            draft = next
+                            if (next.isNotBlank()) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastTypingSentMs >= 2500L) {
+                                    lastTypingSentMs = now
+                                    scope.launch { client.sendTyping(threadId) }
+                                }
+                            }
+                        }
+                        sendError = null
+                    },
                     placeholder = { Text(placeholder) },
                     maxLines = 5,
                     shape = RoundedCornerShape(20.dp),
@@ -307,10 +467,22 @@ internal fun PortalChatPane(
                         if (text.isEmpty() || sending) return@FilledIconButton
                         sending = true
                         sendError = null
+                        if (pendingId.isEmpty() || pendingText != text) {
+                            pendingText = text
+                            pendingId = UUID.randomUUID().toString()
+                        }
+                        val clientId = pendingId
                         scope.launch {
+                            val sendStarted = System.currentTimeMillis()
                             try {
-                                merge(listOf(client.send(sendPrefix + text, UUID.randomUUID().toString(), threadId)))
-                                draft = ""
+                                val sent = client.send(sendPrefix + text, clientId, threadId)
+                                val elapsed = System.currentTimeMillis() - sendStarted
+                                if (elapsed < 600L) delay(600L - elapsed)
+                                merge(listOf(sent))
+                                saveChatSnapshot(context, snapshotKey, messages)
+                                pendingText = ""
+                                pendingId = ""
+                                draft = draftAfterSent(draft, text)
                             } catch (e: Exception) {
                                 if (e is CancellationException) throw e
                                 if (e is PortalNotLoggedInException) state = ChatState.NEED_LOGIN
@@ -332,6 +504,111 @@ internal fun PortalChatPane(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Isi kotak pesan setelah [sent] terkirim: teks yang diketik selama pengiriman tidak boleh hilang. */
+internal fun draftAfterSent(draft: String, sent: String): String {
+    val current = draft.trimStart()
+    return if (current.startsWith(sent)) current.removePrefix(sent).trimStart() else draft
+}
+
+/** Riwayat tersimpan terpisah per akun, supaya tidak terlihat akun lain di HP yang sama. */
+internal fun chatSnapshotKey(accountKey: String?, adminView: Boolean, threadId: Long): String? =
+    accountKey?.let { "${it}_${if (adminView) "admin" else "user"}_$threadId" }
+
+private fun chatSnapshotFile(context: android.content.Context, key: String): File {
+    val base = context.applicationContext.filesDir
+    // Versi lama tidak mencatat pemilik riwayat; isinya hanya salinan dari server, jadi aman dihapus
+    File(base, "chat_snapshots").takeIf { it.exists() }?.deleteRecursively()
+    val dir = File(base, "chat_snapshots_v2").apply { mkdirs() }
+    val safe = key.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+    return File(dir, "$safe.json")
+}
+
+private suspend fun loadChatSnapshot(context: android.content.Context, key: String?): List<PortalMessage> =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            if (key == null) return@runCatching emptyList()
+            val f = chatSnapshotFile(context, key)
+            if (!f.isFile) return@runCatching emptyList()
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                PortalMessage(
+                    id = o.optLong("id"),
+                    mine = o.optBoolean("mine"),
+                    fromAdmin = o.optBoolean("fromAdmin"),
+                    senderName = o.optString("senderName"),
+                    body = o.optString("body"),
+                    createdAt = o.optLong("createdAt"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+private suspend fun saveChatSnapshot(context: android.content.Context, key: String?, items: List<PortalMessage>) {
+    if (key == null) return
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val arr = JSONArray()
+            items.takeLast(50).forEach { m ->
+                arr.put(
+                    JSONObject()
+                        .put("id", m.id)
+                        .put("mine", m.mine)
+                        .put("fromAdmin", m.fromAdmin)
+                        .put("senderName", m.senderName)
+                        .put("body", m.body)
+                        .put("createdAt", m.createdAt)
+                )
+            }
+            chatSnapshotFile(context, key).writeText(arr.toString())
+        }
+    }
+}
+
+private suspend fun clearChatSnapshot(context: android.content.Context, key: String?) {
+    if (key == null) return
+    withContext(Dispatchers.IO) {
+        runCatching { chatSnapshotFile(context, key).delete() }
+    }
+}
+
+@Composable
+internal fun BouncingDotsLoader(label: String = "Memuat percakapan...") {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BouncingDotsRow(dotSize = 8.dp)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+internal fun BouncingDotsRow(dotSize: androidx.compose.ui.unit.Dp = 8.dp) {
+    val transition = rememberInfiniteTransition(label = "chatDots")
+    val delays = listOf(0, 150, 300)
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        delays.forEachIndexed { idx, delayMs ->
+            val offsetY by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = -6f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(420, delayMillis = delayMs, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "dot$idx"
+            )
+            Box(
+                modifier = Modifier
+                    .size(dotSize)
+                    .graphicsLayer { translationY = offsetY }
+                    .background(EmeraldPrimary, CircleShape)
+            )
         }
     }
 }

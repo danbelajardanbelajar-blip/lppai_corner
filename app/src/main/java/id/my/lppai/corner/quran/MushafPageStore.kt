@@ -46,6 +46,9 @@ class MushafPageStore(
     private val locks = ConcurrentHashMap<Int, Mutex>()
     private var job: Job? = null
 
+    /** Nomor unduhan yang berlaku; unduhan lama yang baru selesai berhenti tidak boleh mengubah status. */
+    private var runId = 0
+
     val download: StateFlow<DownloadStatus> = status.asStateFlow()
 
     /** @throws IOException bila halaman belum tersimpan dan gagal diunduh. */
@@ -60,6 +63,7 @@ class MushafPageStore(
     fun downloadAll(context: Context) {
         if (job?.isActive == true) return
         val app = context.applicationContext
+        val run = ++runId
         status.value = DownloadStatus(savedCount(app), running = true)
         job = scope.launch {
             var failed = false
@@ -69,16 +73,22 @@ class MushafPageStore(
                     (1..count).filterNot { pageFile(app, it).exists() }.forEach { page ->
                         launch {
                             slots.withPermit { retrying { file(app, page) } }
-                            status.update { it.copy(saved = it.saved + 1) }
+                            updateIfCurrent(run) { it.copy(saved = it.saved + 1) }
                         }
                     }
                 }
             } catch (_: IOException) {
                 failed = true
             } finally {
-                status.value = DownloadStatus(savedCount(app), running = false, failed = failed)
+                val saved = savedCount(app)
+                updateIfCurrent(run) { DownloadStatus(saved, running = false, failed = failed) }
             }
         }
+    }
+
+    @Synchronized
+    private fun updateIfCurrent(run: Int, change: (DownloadStatus) -> DownloadStatus) {
+        if (run == runId) status.update(change)
     }
 
     /** Gangguan jaringan sesaat pada satu halaman tidak boleh menghentikan seluruh unduhan. */
@@ -93,8 +103,11 @@ class MushafPageStore(
         block()
     }
 
+    @Synchronized
     fun stopDownload() {
+        runId++
         job?.cancel()
+        status.update { it.copy(running = false) }
     }
 
     suspend fun refreshSavedCount(context: Context) {

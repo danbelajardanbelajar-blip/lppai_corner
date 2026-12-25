@@ -88,7 +88,7 @@ internal fun MadinahPage(
         }
     }
 
-    val colors = if (isSystemInDarkTheme()) {
+    val colors = if (id.my.lppai.corner.theme.isAppInDarkTheme()) {
         PageColors(Color(0xFF101C16), Color(0xFFF1EEE2), Color(0xFF4FB38A), Color(0xFF173126))
     } else {
         PageColors(Color(0xFFFFFCF0), Color(0xFF14110B), EmeraldPrimary, Color(0xFFE3F1E6))

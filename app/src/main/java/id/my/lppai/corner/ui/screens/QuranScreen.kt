@@ -47,6 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import id.my.lppai.corner.R
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -237,6 +240,8 @@ fun QuranScreen(
 }
 
 /** Mode per ayat: satu kartu untuk setiap ayat, lengkap dengan transliterasi dan terjemahan. */
+private val MushafAyahFont = FontFamily(Font(R.font.uthmanic_hafs))
+
 @Composable
 internal fun AyahListView(
     start: AyahRef,
@@ -325,8 +330,10 @@ internal fun AyahListView(
                                 }
                                 Text(
                                     text = ayat.arabic,
-                                    fontSize = 24.sp,
-                                    lineHeight = 38.sp,
+                                    // Selalu memakai huruf mushaf (KFGQPC Uthmanic Hafs), bukan font bawaan HP
+                                    fontFamily = MushafAyahFont,
+                                    fontSize = 26.sp,
+                                    lineHeight = 48.sp,
                                     textAlign = TextAlign.Right,
                                     // Tanpa ini tanda waqaf di akhir ayat pindah ke sisi kanan
                                     style = LocalTextStyle.current.copy(textDirection = TextDirection.Rtl),

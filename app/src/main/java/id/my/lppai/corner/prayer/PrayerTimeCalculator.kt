@@ -78,8 +78,8 @@ object PrayerTimeCalculator {
         val hrs = secondsUntilNext / 3600
         val mins = (secondsUntilNext % 3600) / 60
         val secs = secondsUntilNext % 60
-        // j = jam, m = menit, d = detik (detik hanya tampil saat kurang dari 1 jam)
-        val countdown = if (hrs > 0) "$hrs j $mins m" else "$mins m $secs d"
+        // j = jam, m = menit, d = detik (detik selalu tampil agar hitung mundur terasa hidup)
+        val countdown = if (hrs > 0) "$hrs j $mins m $secs d" else "$mins m $secs d"
 
         return DailyPrayerSchedule(
             entries = entries,
@@ -88,6 +88,24 @@ object PrayerTimeCalculator {
             qiblaDegrees = calculateQiblaDirection(latitude, longitude),
             timeZoneLabel = timeZoneLabel(tzOffsetHours)
         )
+    }
+
+    /** Daftar waktu shalat untuk tanggal [date] (zona waktu ponsel). */
+    fun entriesForDate(date: Calendar, latitude: Double, longitude: Double): List<PrayerEntry> {
+        val tzOffsetHours = (date.get(Calendar.ZONE_OFFSET) + date.get(Calendar.DST_OFFSET)) / 3600000.0
+        return computeEntries(
+            date.get(Calendar.YEAR),
+            date.get(Calendar.MONTH) + 1,
+            date.get(Calendar.DAY_OF_MONTH),
+            latitude,
+            longitude,
+            tzOffsetHours
+        )
+    }
+
+    fun currentTimeZoneLabel(): String {
+        val now = Calendar.getInstance()
+        return timeZoneLabel((now.get(Calendar.ZONE_OFFSET) + now.get(Calendar.DST_OFFSET)) / 3600000.0)
     }
 
     /** Jadwal dihitung dengan zona waktu ponsel, jadi labelnya harus mengikuti zona yang sama. */

@@ -2,6 +2,12 @@ package id.my.lppai.corner.ui.screens
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +47,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.absoluteValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -163,17 +171,25 @@ internal fun QuranReader(
             }
         }
 
-        when (mode) {
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 18 }) togetherWith fadeOut(tween(150))
+            },
+            modifier = Modifier.weight(1f),
+            label = "readerModeTransition"
+        ) { currentMode ->
+        when (currentMode) {
             ReaderMode.AYAH -> AyahListView(
                 start = position,
                 onPositionChange = ::moveTo,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxSize()
             )
 
             ReaderMode.MADINAH, ReaderMode.KEMENAG -> {
                 val loaded = mushaf
                 if (loaded == null) {
-                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = EmeraldPrimary)
                     }
                 } else {
@@ -185,10 +201,10 @@ internal fun QuranReader(
                         onPageChange = { newPage ->
                             if (loaded.pageOf(position) != newPage) moveTo(loaded.firstAyahOf(newPage))
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxSize()
                     ) { number, isCurrent ->
                         val toggleFullscreen = { onFullscreenChange(!fullscreen) }
-                        if (mode == ReaderMode.KEMENAG) {
+                        if (currentMode == ReaderMode.KEMENAG) {
                             KemenagPage(number, isCurrent, onTap = toggleFullscreen)
                         } else {
                             MadinahPage(
@@ -202,6 +218,7 @@ internal fun QuranReader(
                     }
                 }
             }
+        }
         }
     }
 
@@ -287,7 +304,19 @@ private fun MushafPager(
             // Siapkan halaman sebelum dan sesudahnya agar langsung tampil saat digeser
             beyondViewportPageCount = 1
         ) { index ->
-            pageContent(index + 1, pagerState.settledPage == index)
+            val pageOffset = ((pagerState.currentPage - index) + pagerState.currentPageOffsetFraction).absoluteValue
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val scale = 1f - (pageOffset.coerceIn(0f, 1f) * 0.06f)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = 1f - (pageOffset.coerceIn(0f, 1f) * 0.35f)
+                    }
+            ) {
+                pageContent(index + 1, pagerState.settledPage == index)
+            }
         }
     }
 }

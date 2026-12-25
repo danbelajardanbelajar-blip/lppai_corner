@@ -23,8 +23,8 @@ android {
         applicationId = "id.my.lppai.corner"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 6
+        versionName = "1.3.0"
     }
 
     signingConfigs {
@@ -40,7 +40,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.findByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -120,4 +121,6 @@ dependencies {
 
   // Location Services for Prayer Times & Qibla
   implementation(libs.play.services.location)
+  // Library Play/Firebase menarik fragment 1.1.0; registerForActivityResult butuh >= 1.3.0
+  implementation("androidx.fragment:fragment-ktx:1.8.5")
 }

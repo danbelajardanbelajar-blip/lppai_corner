@@ -130,10 +130,18 @@ object LocationHelper {
         fun deliver(addresses: List<Address>?) {
             if (!delivered.compareAndSet(false, true)) return
             val addr = addresses?.firstOrNull()
-            val city = listOfNotNull(
-                addr?.subAdminArea ?: addr?.locality,
-                addr?.adminArea
-            ).distinct().joinToString(", ")
+            // Geocoder Indonesia: subLocality = desa/kelurahan, locality = kecamatan,
+            // subAdminArea = kabupaten/kota. Bila desa tidak tersedia, tampilkan provinsi.
+            val desa = addr?.subLocality?.takeIf { it.isNotBlank() }
+            val kecamatan = addr?.locality?.takeIf { it.isNotBlank() }
+            val kabupaten = (addr?.subAdminArea ?: addr?.adminArea)?.takeIf { it.isNotBlank() }
+            val city = if (desa != null) {
+                listOfNotNull("Desa $desa".takeUnless { desa.startsWith("Desa ") || desa.startsWith("Kel") } ?: desa,
+                    kecamatan?.let { if (it.startsWith("Kec")) it else "Kec. $it" },
+                    kabupaten)
+            } else {
+                listOfNotNull(kecamatan?.let { if (it.startsWith("Kec")) it else "Kec. $it" }, kabupaten, addr?.adminArea)
+            }.distinct().joinToString(", ")
             mainHandler.post { onCityResolved(city.ifBlank { UNKNOWN_CITY }) }
         }
 

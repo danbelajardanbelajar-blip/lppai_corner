@@ -21,6 +21,8 @@ object NotificationHelper {
     const val EXTRA_TARGET_URL = "target_url"
     const val EXTRA_OPEN_SCREEN = "open_screen"
     const val SCREEN_TANYA_USTADZ = "tanya_ustadz"
+    const val SCREEN_QURAN = "quran"
+    const val QURAN_NOTIFICATION_ID = 7002
 
     const val EXTRA_THREAD_ID = "thread_id"
 

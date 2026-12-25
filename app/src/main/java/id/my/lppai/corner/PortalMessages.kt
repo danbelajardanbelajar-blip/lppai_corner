@@ -40,6 +40,7 @@ data class PortalThreadPage(
     val thread: PortalThread?,
     val messages: List<PortalMessage>,
     val hasMore: Boolean,
+    val partnerTyping: Boolean = false,
 )
 
 /** Penghubung notifikasi FCM dengan layar chat Tanya Ustadz yang sedang terbuka. */
@@ -57,6 +58,15 @@ object PortalMessageEvents {
     }
 }
 
+/** Sumber percakapan Tanya Ustadz untuk penanya: akun portal ([PortalMessageClient]) atau tamu ([GuestMessageClient]). */
+interface ChatClient {
+    /** Penanda pemilik riwayat chat di HP ini; null = belum dikenal, riwayat tidak dibaca maupun disimpan. */
+    val accountKey: String?
+    suspend fun fetch(threadId: Long = 0, afterId: Long = 0, beforeId: Long = 0): PortalThreadPage
+    suspend fun send(body: String, clientId: String, threadId: Long = 0): PortalMessage
+    suspend fun sendTyping(threadId: Long = 0) {}
+}
+
 /** Belum login di portal (atau sesi berakhir). */
 class PortalNotLoggedInException : IOException("Belum login di Portal LPPAI.")
 
@@ -68,7 +78,7 @@ class PortalMessageException(message: String) : IOException(message)
  * Memakai sesi login portal yang tersimpan di WebView (cookie PHPSESSID), jadi pengguna cukup login sekali di tab Portal.
  * Token CSRF diambil dari halaman portal (`window.LPPAI_MSG`) seperti yang dilakukan widget web.
  */
-class PortalMessageClient {
+class PortalMessageClient : ChatClient {
 
     private var csrfToken: String? = null
 
@@ -76,6 +86,18 @@ class PortalMessageClient {
     @Volatile
     var isAdmin: Boolean = false
         private set
+
+    /** Id akun yang login; 0 = belum dikenal. */
+    @Volatile
+    var userId: Long = 0
+        private set
+
+    /** Saat offline: pakai akun terakhir dari sesi yang sama, supaya riwayat tersimpannya bisa dibaca. */
+    fun assumeAccount(lastUserId: Long) {
+        userId = lastUserId
+    }
+
+    override val accountKey: String? get() = userId.takeIf { it > 0 }?.let { "portal_$it" }
 
     /** Memastikan sesi login portal ada; mengembalikan true bila akun admin (ustadz). */
     suspend fun connect(): Boolean = withContext(Dispatchers.IO) {
@@ -87,7 +109,7 @@ class PortalMessageClient {
      * Isi percakapan. Pengguna biasa: percakapannya sendiri ([threadId] 0). Admin: wajib [threadId].
      * [afterId] → hanya pesan yang lebih baru; [beforeId] → halaman sebelumnya. Server menandai percakapan sudah dibaca.
      */
-    suspend fun fetch(threadId: Long = 0, afterId: Long = 0, beforeId: Long = 0): PortalThreadPage {
+    override suspend fun fetch(threadId: Long, afterId: Long, beforeId: Long): PortalThreadPage {
         val data = call(
             JSONObject().put("action", "thread").put("thread_id", threadId)
                 .put("after_id", afterId).put("before_id", beforeId)
@@ -97,6 +119,7 @@ class PortalMessageClient {
             thread = data.optJSONObject("thread")?.let(::parseThread),
             messages = if (arr == null) emptyList() else (0 until arr.length()).map { parseMessage(arr.getJSONObject(it)) },
             hasMore = data.optBoolean("has_more"),
+            partnerTyping = data.optBoolean("partner_typing"),
         )
     }
 
@@ -107,10 +130,16 @@ class PortalMessageClient {
         return (0 until arr.length()).map { parseThread(arr.getJSONObject(it)) }
     }
 
-    suspend fun send(body: String, clientId: String, threadId: Long = 0): PortalMessage {
+    override suspend fun send(body: String, clientId: String, threadId: Long): PortalMessage {
         val payload = JSONObject().put("action", "send").put("body", body).put("client_id", clientId)
         if (threadId > 0) payload.put("thread_id", threadId)
         return parseMessage(call(payload).getJSONObject("message"))
+    }
+
+    override suspend fun sendTyping(threadId: Long) {
+        val payload = JSONObject().put("action", "typing")
+        if (threadId > 0) payload.put("thread_id", threadId)
+        runCatching { call(payload) }
     }
 
     /** Daftarkan token FCM HP ini ke akun yang login agar balasan admin muncul sebagai notifikasi. */
@@ -137,6 +166,7 @@ class PortalMessageClient {
         val html = getPortalPage()
         val config = parseConfig(html) ?: throw PortalNotLoggedInException()
         isAdmin = config.optBoolean("isAdmin")
+        userId = config.optLong("userId")
         return config.optString("csrf").takeIf { it.isNotBlank() }?.also { csrfToken = it }
             ?: throw PortalNotLoggedInException()
     }
@@ -200,7 +230,7 @@ class PortalMessageClient {
         manager.flush()
     }
 
-    private fun parseThread(o: JSONObject) = PortalThread(
+    internal fun parseThread(o: JSONObject) = PortalThread(
         id = o.optLong("id"),
         userId = o.optLong("user_id"),
         title = o.optString("title"),
@@ -212,7 +242,7 @@ class PortalMessageClient {
         userReadThroughId = o.optLong("user_read_through_id"),
     )
 
-    private fun parseMessage(o: JSONObject) = PortalMessage(
+    internal fun parseMessage(o: JSONObject) = PortalMessage(
         id = o.optLong("id"),
         mine = o.optBoolean("mine"),
         fromAdmin = o.optBoolean("from_admin"),

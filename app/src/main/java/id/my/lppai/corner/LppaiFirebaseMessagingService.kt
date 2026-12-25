@@ -13,6 +13,30 @@ class LppaiFirebaseMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         super.onMessageReceived(remoteMessage)
 
+        // Uji coba dari portal (menu admin "Trial Button"): tampilkan notifikasi fitur aslinya
+        when (remoteMessage.data["type"]) {
+            "trial_jamaah" -> {
+                id.my.lppai.corner.jamaah.JamaahCallNotifier.show(applicationContext)
+                return
+            }
+            "trial_prayer" -> {
+                val prayer = remoteMessage.data["prayer"]?.takeIf { it in id.my.lppai.corner.prayer.PrayerNotifier.PRAYERS } ?: "Dzuhur"
+                id.my.lppai.corner.prayer.PrayerNotifier.showNotification(applicationContext, prayer)
+                return
+            }
+            "trial_quran" -> {
+                NotificationHelper.showNotification(
+                    context = applicationContext,
+                    title = remoteMessage.data["title"] ?: "Waktunya membaca Al-Qur'an",
+                    body = remoteMessage.data["body"]
+                        ?: "Luangkan waktu sejenak untuk tilawah hari ini. Ketuk untuk melanjutkan bacaan Anda.",
+                    openScreen = NotificationHelper.SCREEN_QURAN,
+                    notificationId = NotificationHelper.QURAN_NOTIFICATION_ID
+                )
+                return
+            }
+        }
+
         val title = remoteMessage.notification?.title
             ?: remoteMessage.data["title"]
             ?: getString(R.string.app_name)

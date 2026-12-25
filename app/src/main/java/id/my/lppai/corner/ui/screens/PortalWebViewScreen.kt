@@ -16,6 +16,7 @@ import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -31,7 +32,12 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -48,7 +54,7 @@ fun PortalWebViewScreen(
     onRequestCameraPermission: (PermissionRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AndroidView(
+    key(webViewHolder.generation) { AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { context ->
             // Pakai ulang WebView yang sama agar halaman dan isian tidak hilang saat pindah tab
@@ -127,6 +133,7 @@ fun PortalWebViewScreen(
             webViewHolder.rootLayout = rootLayout
 
             configureWebView(
+                webViewHolder = webViewHolder,
                 context = context,
                 webView = webView,
                 swipeRefreshLayout = swipeRefreshLayout,
@@ -140,7 +147,7 @@ fun PortalWebViewScreen(
             webView.loadUrl(webViewHolder.initialUrl)
             rootLayout
         }
-    )
+    ) }
 }
 
 class PortalWebViewHolder {
@@ -149,6 +156,17 @@ class PortalWebViewHolder {
     var rootLayout: FrameLayout? = null
     var initialUrl: String = PortalUrl.HOME
         private set
+
+    /** Naik setiap WebView harus dibuat baru, sehingga tab Portal memasang yang baru. */
+    var generation by mutableIntStateOf(0)
+        private set
+
+    /** Proses WebView mati: WebView lama tidak bisa dipakai lagi, buat baru dan buka [url]. */
+    fun recreate(url: String) {
+        destroy()
+        initialUrl = url
+        generation++
+    }
 
     /** Membuka [url] sekarang, atau saat tab Portal pertama kali ditampilkan. */
     fun load(url: String) {
@@ -184,6 +202,7 @@ class PortalWebViewHolder {
 
 @SuppressLint("SetJavaScriptEnabled")
 private fun configureWebView(
+    webViewHolder: PortalWebViewHolder,
     context: Context,
     webView: WebView,
     swipeRefreshLayout: SwipeRefreshLayout,
@@ -254,6 +273,15 @@ private fun configureWebView(
             progressBar.visibility = View.GONE
             swipeRefreshLayout.isRefreshing = false
             CookieManager.getInstance().flush()
+        }
+
+        /** Tanpa ini Android ikut menutup seluruh aplikasi saat proses WebView mati (mis. memori penuh). */
+        @RequiresApi(Build.VERSION_CODES.O)
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            // Halaman yang membuat proses rusak jangan dibuka ulang; mulai lagi dari beranda portal
+            val lastUrl = view?.url?.takeIf { detail?.didCrash() == false && PortalUrl.isTrusted(it) }
+            webViewHolder.recreate(lastUrl ?: PortalUrl.HOME)
+            return true
         }
 
         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
